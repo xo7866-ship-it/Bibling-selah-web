@@ -28,13 +28,15 @@
   <main id="lock-screen">
     <form id="lock-form">
       <h1>Bibling Selah</h1>
-      <label for="library-password">비밀번호</label>
-      <input id="library-password" type="password" autocomplete="current-password"
-             autocapitalize="none" spellcheck="false" required autofocus>
-      <button id="unlock" type="submit">성경 열기</button>
+      <div id="lock-controls">
+        <label for="library-password">비밀번호</label>
+        <input id="library-password" type="password" autocomplete="current-password"
+               autocapitalize="none" spellcheck="false" required autofocus>
+        <button id="unlock" type="submit">성경 열기</button>
+      </div>
       <p id="lock-status" role="status" aria-live="polite"></p>
     </form>
   </main>
-  <script src="unlock.js" defer></script>
+  <script src="unlock.js?rev=tab-session" defer></script>
 </body>
 </html>

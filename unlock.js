@@ -2,6 +2,7 @@
 
 const screen = document.querySelector("#lock-screen");
 const form = document.querySelector("#lock-form");
+const controls = document.querySelector("#lock-controls");
 const input = document.querySelector("#library-password");
 const button = document.querySelector("#unlock");
 const status = document.querySelector("#lock-status");
@@ -9,6 +10,7 @@ const authEndpoint = document.querySelector('meta[name="selah-auth"]')?.content;
 const encoder = new TextEncoder();
 const bytes = (encoded) => Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
 const aad = (volume) => encoder.encode(`bibling-selah/1/${volume}`);
+const tabKeyName = `bibling-selah:${new URL(document.baseURI).pathname}:${authEndpoint}:key`;
 if (authEndpoint) {
   input.inputMode = "numeric";
   input.pattern = "[0-9]{4}";
@@ -22,6 +24,29 @@ function decrypt(key, volume, nonce, data) {
     data
   );
 }
+
+const importLibraryKey = (encoded) =>
+  crypto.subtle.importKey("raw", bytes(encoded), "AES-GCM", false, ["decrypt"]);
+
+function rememberTabKey(value) {
+  try {
+    if (value) sessionStorage.setItem(tabKeyName, value);
+    else sessionStorage.removeItem(tabKeyName);
+  } catch (_) {
+    // Browser storage is optional for unlocking.
+  }
+}
+
+async function libraryIndex() {
+  const response = await fetch("library/index.json", {cache: "no-store"});
+  if (!response.ok) throw new Error("Library index download failed");
+  const index = await response.json();
+  if (index.version !== 1 || index.iterations !== 600000) throw new Error("Unsupported library");
+  return index;
+}
+
+const verifyLibraryKey = (index, key) =>
+  decrypt(key, "check", index.check.nonce, bytes(index.check.ciphertext));
 
 async function unlockLibrary(password, index) {
   if (authEndpoint) {
@@ -41,17 +66,18 @@ async function unlockLibrary(password, index) {
       throw new Error(`시도 횟수를 초과했습니다. ${minutes}분 후 다시 시도해 주세요.`);
     }
     if (!response.ok) throw new Error("인증 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
-    const {key} = await response.json();
-    return crypto.subtle.importKey("raw", bytes(key), "AES-GCM", false, ["decrypt"]);
+    const {key: encodedKey} = await response.json();
+    return {key: await importLibraryKey(encodedKey), encodedKey};
   }
 
   const passwordKey = await crypto.subtle.importKey(
     "raw", encoder.encode(password), "PBKDF2", false, ["deriveKey"]
   );
-  return crypto.subtle.deriveKey(
+  const key = await crypto.subtle.deriveKey(
     {name: "PBKDF2", hash: "SHA-256", salt: bytes(index.salt), iterations: index.iterations},
     passwordKey, {name: "AES-GCM", length: 256}, false, ["decrypt"]
   );
+  return {key};
 }
 
 async function readVolume(index, key, volume) {
@@ -72,6 +98,21 @@ async function readVolume(index, key, volume) {
   return new Response(stream).arrayBuffer();
 }
 
+function startLibrary(index, key) {
+  input.value = "";
+  controls.hidden = true;
+  status.textContent = "성경을 여는 중입니다.";
+  globalThis.selahLockedKeys = () => Object.keys(index.volumes);
+  globalThis.selahReadLockedVolume = (volume) => readVolume(index, key, volume);
+  window.addEventListener("flutter-first-frame", () => screen.remove(), {once: true});
+  const bootstrap = document.createElement("script");
+  bootstrap.src = "flutter_bootstrap.js";
+  bootstrap.onerror = () => {
+    status.textContent = "앱을 불러오지 못했습니다. 페이지를 새로고침해 주세요.";
+  };
+  document.body.append(bootstrap);
+}
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (button.disabled) return;
@@ -79,26 +120,24 @@ form.addEventListener("submit", async (event) => {
   status.textContent = "비밀번호를 확인하는 중입니다.";
   let unlocked = false;
   try {
-    const response = await fetch("library/index.json", {cache: "no-store"});
-    if (!response.ok) throw new Error("Library index download failed");
-    const index = await response.json();
-    if (index.version !== 1 || index.iterations !== 600000) throw new Error("Unsupported library");
-    let key;
+    const index = await libraryIndex();
+    let unlockedKey;
     try {
-      key = await unlockLibrary(input.value, index);
+      unlockedKey = await unlockLibrary(input.value, index);
     } catch (error) {
       status.textContent = error.message.startsWith("시도 횟수")
         ? error.message
         : "비밀번호를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.";
       return;
     }
-    if (!key) {
+    if (!unlockedKey) {
       status.textContent = "비밀번호가 맞지 않습니다. 다시 입력해 주세요.";
       input.select();
       return;
     }
+    const {key, encodedKey} = unlockedKey;
     try {
-      await decrypt(key, "check", index.check.nonce, bytes(index.check.ciphertext));
+      await verifyLibraryKey(index, key);
     } catch (_) {
       status.textContent = authEndpoint
         ? "인증은 완료됐지만 자료를 열지 못했습니다."
@@ -107,21 +146,45 @@ form.addEventListener("submit", async (event) => {
       return;
     }
 
-    input.value = "";
-    globalThis.selahLockedKeys = () => Object.keys(index.volumes);
-    globalThis.selahReadLockedVolume = (volume) => readVolume(index, key, volume);
-    window.addEventListener("flutter-first-frame", () => screen.remove(), {once: true});
-    const bootstrap = document.createElement("script");
-    bootstrap.src = "flutter_bootstrap.js";
-    bootstrap.onerror = () => {
-      status.textContent = "앱을 불러오지 못했습니다. 페이지를 새로고침해 주세요.";
-    };
-    document.body.append(bootstrap);
+    if (encodedKey) rememberTabKey(encodedKey);
+    startLibrary(index, key);
     unlocked = true;
-    status.textContent = "성경을 여는 중입니다.";
   } catch (_) {
     status.textContent = "자료를 열 수 없습니다. 연결을 확인한 뒤 다시 시도해 주세요.";
   } finally {
     if (!unlocked) button.disabled = false;
   }
 });
+
+async function resumeTab() {
+  if (!authEndpoint) return;
+  let encodedKey;
+  try {
+    encodedKey = sessionStorage.getItem(tabKeyName);
+  } catch (_) {
+    return;
+  }
+  if (!encodedKey) return;
+
+  button.disabled = true;
+  controls.hidden = true;
+  status.textContent = "이 탭에서 성경을 다시 여는 중입니다.";
+  const index = await libraryIndex().catch(() => null);
+  if (!index) {
+    status.textContent = "자료를 불러오지 못했습니다. 연결을 확인하고 새로고침해 주세요.";
+    return;
+  }
+  try {
+    const key = await importLibraryKey(encodedKey);
+    await verifyLibraryKey(index, key);
+    startLibrary(index, key);
+  } catch (_) {
+    rememberTabKey(null);
+    status.textContent = "";
+    controls.hidden = false;
+    button.disabled = false;
+    input.focus();
+  }
+}
+
+resumeTab();
