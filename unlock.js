@@ -95,9 +95,20 @@ async function unlockLibrary(password, index) {
   return {key};
 }
 
-async function readVolume(index, key, volume) {
+async function readVolume(index, key, volume, cache) {
   if (!Object.hasOwn(index.volumes, volume)) throw new Error("Unknown volume");
   const entry = index.volumes[volume];
+  const cacheUrl = new URL(`library/cache/${encodeURIComponent(volume)}`, document.baseURI).href;
+  const cached = await cache?.match(cacheUrl).catch(() => null);
+  if (cached && cached.headers.get("X-Selah-Nonce") === entry.nonce) {
+    try {
+      const encrypted = await cached.arrayBuffer();
+      return await unpackVolume(key, volume, entry, encrypted);
+    } catch (_) {
+      // A damaged local copy can be replaced from the server.
+    }
+  }
+
   const end = entry.offset + entry.length - 1;
   const response = await fetch(`library/${entry.part}`, {
     headers: {Range: `bytes=${entry.offset}-${end}`},
@@ -107,18 +118,35 @@ async function readVolume(index, key, volume) {
   const encrypted = response.status === 206
     ? body
     : body.slice(entry.offset, end + 1);
+  const database = await unpackVolume(key, volume, entry, encrypted);
+  // Cache accepts full responses. Store just the encrypted bytes for this volume.
+  cache?.put(cacheUrl, new Response(encrypted, {headers: {"X-Selah-Nonce": entry.nonce}}))
+    .catch(() => {});
+  return database;
+}
+
+async function unpackVolume(key, volume, entry, encrypted) {
   if (encrypted.byteLength !== entry.length) throw new Error("Invalid volume length");
   const compressed = await decrypt(key, volume, entry.nonce, encrypted);
   const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
   return new Response(stream).arrayBuffer();
 }
 
+async function openVolumeCache() {
+  try {
+    return await globalThis.caches?.open(`bibling-selah-volumes:${appPath}`);
+  } catch (_) {
+    // The reader can stream from the server when browser storage is unavailable.
+  }
+}
+
 function startLibrary(index, key) {
   input.value = "";
   controls.hidden = true;
   status.textContent = "성경을 여는 중입니다.";
+  const cache = openVolumeCache();
   globalThis.selahLockedKeys = () => Object.keys(index.volumes);
-  globalThis.selahReadLockedVolume = (volume) => readVolume(index, key, volume);
+  globalThis.selahReadLockedVolume = async (volume) => readVolume(index, key, volume, await cache);
   window.addEventListener("flutter-first-frame", () => screen.remove(), {once: true});
   const bootstrap = document.createElement("script");
   bootstrap.src = "flutter_bootstrap.js";
