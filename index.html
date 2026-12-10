@@ -4,11 +4,36 @@
   <base href="/Bibling-selah-web/">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Bibling Selah 성경 읽기, 본문 검색, 번역 비교 및 메모">
   <meta name="theme-color" content="#244b40">
   <title>Bibling Selah</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; background: #f7f6f2; color: #244b40; font: 1rem system-ui, sans-serif }
+    #lock-screen { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center;
+      padding: 1.25rem; background: #f7f6f2; overflow: auto }
+    form { width: min(100%, 26rem); padding: 2rem; border: 1px solid #d9ddd6;
+      border-radius: 1.25rem; background: #fff; box-shadow: 0 12px 40px #244b4012 }
+    h1 { margin: 0 0 1.75rem; font-size: 1.75rem; line-height: 1.2 }
+    label { display: block; margin-bottom: .5rem; font-weight: 600 }
+    input, button { display: block; width: 100%; font: inherit; border-radius: .65rem; padding: .75rem }
+    input { border: 1px solid #83988a; color: #142820; background: #fff }
+    button { margin-top: .75rem; border: 0; background: #244b40; color: #fff; cursor: pointer }
+    button:disabled { opacity: .6; cursor: wait }
+    :focus-visible { outline: 3px solid #509877; outline-offset: 3px }
+    #lock-status { margin: .75rem 0 0; min-height: 1.5em; color: #69403a; overflow-wrap: anywhere }
+  </style>
 </head>
 <body>
-  <script src="flutter_bootstrap.js" async></script>
+  <main id="lock-screen">
+    <form id="lock-form">
+      <h1>Bibling Selah</h1>
+      <label for="library-password">비밀번호</label>
+      <input id="library-password" type="password" autocomplete="current-password"
+             autocapitalize="none" spellcheck="false" required autofocus>
+      <button id="unlock" type="submit">성경 열기</button>
+      <p id="lock-status" role="status" aria-live="polite"></p>
+    </form>
+  </main>
+  <script src="unlock.js" defer></script>
 </body>
 </html>
