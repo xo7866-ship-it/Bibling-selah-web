@@ -1,0 +1,15 @@
+{
+  "id": "./",
+  "name": "Bibling Selah",
+  "short_name": "바이블링 셀라",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f7f6f2",
+  "theme_color": "#244b40",
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "icons/icon-1024.png", "sizes": "1024x1024", "type": "image/png"}
+  ]
+}

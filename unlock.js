@@ -10,7 +10,11 @@ const authEndpoint = document.querySelector('meta[name="selah-auth"]')?.content;
 const encoder = new TextEncoder();
 const bytes = (encoded) => Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
 const aad = (volume) => encoder.encode(`bibling-selah/1/${volume}`);
-const tabKeyName = `bibling-selah:${new URL(document.baseURI).pathname}:${authEndpoint}:key`;
+const appPath = new URL(document.baseURI).pathname;
+const tabKeyName = `bibling-selah:${appPath}:${authEndpoint}:key`;
+const appleMobile = /\b(iPhone|iPad|iPod)\b/.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const sessionCookie = "__Secure-selah-session=";
 if (authEndpoint) {
   input.inputMode = "numeric";
   input.pattern = "[0-9]{4}";
@@ -37,6 +41,15 @@ function rememberTabKey(value) {
   }
 }
 
+function rememberDeviceSession(session, maxAge) {
+  if (!appleMobile) return;
+  try {
+    document.cookie = `${sessionCookie}${session}; Path=${appPath}; Max-Age=${maxAge}; Secure; SameSite=Strict`;
+  } catch (_) {
+    // Browsers can disable cookies. The current tab can still open the library.
+  }
+}
+
 async function libraryIndex() {
   const response = await fetch("library/index.json", {cache: "no-store"});
   if (!response.ok) throw new Error("Library index download failed");
@@ -48,27 +61,29 @@ async function libraryIndex() {
 const verifyLibraryKey = (index, key) =>
   decrypt(key, "check", index.check.nonce, bytes(index.check.ciphertext));
 
-async function unlockLibrary(password, index) {
-  if (authEndpoint) {
-    const response = await fetch(authEndpoint, {
-      method: "POST",
-      headers: {"Content-Type": "text/plain"},
-      body: password,
-      credentials: "omit",
-      cache: "no-store",
-      redirect: "error",
-      referrerPolicy: "no-referrer",
-    });
-    if (response.status === 401) return null;
-    if (response.status === 429) {
-      const seconds = Number(response.headers.get("Retry-After"));
-      const minutes = Number.isFinite(seconds) ? Math.max(1, Math.ceil(seconds / 60)) : 1;
-      throw new Error(`시도 횟수를 초과했습니다. ${minutes}분 후 다시 시도해 주세요.`);
-    }
-    if (!response.ok) throw new Error("인증 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
-    const {key: encodedKey} = await response.json();
-    return {key: await importLibraryKey(encodedKey), encodedKey};
+async function serverAuth(endpoint, body) {
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {"Content-Type": "text/plain"},
+    body,
+    credentials: "omit",
+    cache: "no-store",
+    redirect: "error",
+    referrerPolicy: "no-referrer",
+  });
+  if (response.status === 401) return null;
+  if (response.status === 429) {
+    const seconds = Number(response.headers.get("Retry-After"));
+    const minutes = Number.isFinite(seconds) ? Math.max(1, Math.ceil(seconds / 60)) : 1;
+    throw new Error(`시도 횟수를 초과했습니다. ${minutes}분 후 다시 시도해 주세요.`);
   }
+  if (!response.ok) throw new Error("인증 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+  const {key: encodedKey, session, maxAge} = await response.json();
+  return {key: await importLibraryKey(encodedKey), encodedKey, session, maxAge};
+}
+
+async function unlockLibrary(password, index) {
+  if (authEndpoint) return serverAuth(authEndpoint, password);
 
   const passwordKey = await crypto.subtle.importKey(
     "raw", encoder.encode(password), "PBKDF2", false, ["deriveKey"]
@@ -135,7 +150,7 @@ form.addEventListener("submit", async (event) => {
       input.select();
       return;
     }
-    const {key, encodedKey} = unlockedKey;
+    const {key, encodedKey, session, maxAge} = unlockedKey;
     try {
       await verifyLibraryKey(index, key);
     } catch (_) {
@@ -147,6 +162,7 @@ form.addEventListener("submit", async (event) => {
     }
 
     if (encodedKey) rememberTabKey(encodedKey);
+    if (session) rememberDeviceSession(session, maxAge);
     startLibrary(index, key);
     unlocked = true;
   } catch (_) {
@@ -156,35 +172,58 @@ form.addEventListener("submit", async (event) => {
   }
 });
 
-async function resumeTab() {
+async function resumeLibrary() {
   if (!authEndpoint) return;
   let encodedKey;
+  let session;
   try {
     encodedKey = sessionStorage.getItem(tabKeyName);
   } catch (_) {
-    return;
+    // Session storage can be unavailable even when cookies are enabled.
   }
-  if (!encodedKey) return;
+  try {
+    if (appleMobile) {
+      session = document.cookie.split("; ")
+        .find(cookie => cookie.startsWith(sessionCookie))?.slice(sessionCookie.length);
+    }
+  } catch (_) {
+    // PIN unlock also works without cookies.
+  }
+  if (!encodedKey && !session) return;
 
   button.disabled = true;
   controls.hidden = true;
-  status.textContent = "이 탭에서 성경을 다시 여는 중입니다.";
-  const index = await libraryIndex().catch(() => null);
-  if (!index) {
-    status.textContent = "자료를 불러오지 못했습니다. 연결을 확인하고 새로고침해 주세요.";
-    return;
-  }
+  status.textContent = "성경을 다시 여는 중입니다.";
   try {
-    const key = await importLibraryKey(encodedKey);
-    await verifyLibraryKey(index, key);
-    startLibrary(index, key);
-  } catch (_) {
-    rememberTabKey(null);
+    const index = await libraryIndex();
+    if (encodedKey) {
+      try {
+        const key = await importLibraryKey(encodedKey);
+        await verifyLibraryKey(index, key);
+        startLibrary(index, key);
+        return;
+      } catch (_) {
+        rememberTabKey(null);
+      }
+    }
+    if (session) {
+      const renewed = await serverAuth(new URL("session", authEndpoint).href, session);
+      if (renewed) {
+        await verifyLibraryKey(index, renewed.key);
+        rememberTabKey(renewed.encodedKey);
+        rememberDeviceSession(renewed.session, renewed.maxAge);
+        startLibrary(index, renewed.key);
+        return;
+      }
+      rememberDeviceSession("", 0);
+    }
     status.textContent = "";
-    controls.hidden = false;
-    button.disabled = false;
-    input.focus();
+  } catch (_) {
+    status.textContent = "자동으로 열지 못했습니다. 연결을 확인하고 새로고침해 주세요.";
   }
+  controls.hidden = false;
+  button.disabled = false;
+  input.focus();
 }
 
-resumeTab();
+resumeLibrary();
