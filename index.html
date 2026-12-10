@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#244b40">
   <meta name="selah-auth" content="https://bibling-selah-auth.ibling-selah.workers.dev/unlock">
+  <link rel="icon" type="image/png" href="assets/tool/app_icon.png">
   <title>Bibling Selah</title>
   <style>
     * { box-sizing: border-box }
@@ -14,6 +15,7 @@
       padding: 1.25rem; background: #f7f6f2; overflow: auto }
     form { width: min(100%, 26rem); padding: 2rem; border: 1px solid #d9ddd6;
       border-radius: 1.25rem; background: #fff; box-shadow: 0 12px 40px #244b4012 }
+    .brand-logo { display: block; width: 4rem; height: 4rem; margin: 0 0 .75rem }
     h1 { margin: 0 0 1.75rem; font-size: 1.75rem; line-height: 1.2 }
     label { display: block; margin-bottom: .5rem; font-weight: 600 }
     input, button { display: block; width: 100%; font: inherit; border-radius: .65rem; padding: .75rem }
@@ -27,6 +29,7 @@
 <body>
   <main id="lock-screen">
     <form id="lock-form">
+      <img class="brand-logo" src="assets/tool/app_icon.png" alt="">
       <h1>Bibling Selah</h1>
       <div id="lock-controls">
         <label for="library-password">비밀번호</label>
