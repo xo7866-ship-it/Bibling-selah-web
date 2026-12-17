@@ -12,6 +12,9 @@ const bytes = (encoded) => Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0)
 const aad = (volume) => encoder.encode(`bibling-selah/1/${volume}`);
 const appPath = new URL(document.baseURI).pathname;
 const tabKeyName = `bibling-selah:${appPath}:${authEndpoint}:key`;
+const narrationKey = `bibling-selah:${appPath}:${authEndpoint}:narration`;
+let narrationAuth;
+let lastNarrationCheck = 0;
 const appleMobile = /\b(iPhone|iPad|iPod)\b/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const sessionCookie = "__Secure-selah-session=";
@@ -78,8 +81,39 @@ async function serverAuth(endpoint, body) {
     throw new Error(`시도 횟수를 초과했습니다. ${minutes}분 후 다시 시도해 주세요.`);
   }
   if (!response.ok) throw new Error("인증 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
-  const {key: encodedKey, session, maxAge} = await response.json();
-  return {key: await importLibraryKey(encodedKey), encodedKey, session, maxAge};
+  const {key: encodedKey, session, maxAge, narration} = await response.json();
+  return {key: await importLibraryKey(encodedKey), encodedKey, session, maxAge, narration};
+}
+
+function rememberNarration(auth) {
+  lastNarrationCheck = Date.now();
+  narrationAuth = auth?.session
+    ? {session: auth.session, narration: auth.narration, checkedAt: lastNarrationCheck}
+    : null;
+  try {
+    if (narrationAuth) sessionStorage.setItem(narrationKey, JSON.stringify(narrationAuth));
+    else sessionStorage.removeItem(narrationKey);
+  } catch (_) {
+    // The current page can use its in-memory ticket.
+  }
+}
+
+function validNarration() {
+  const narration = narrationAuth?.narration;
+  return narration?.ticket && narration.expires > Date.now() / 1000;
+}
+
+async function refreshNarration(session = narrationAuth?.session) {
+  if (!authEndpoint || !session || Date.now() - lastNarrationCheck < 300000) return;
+  if (validNarration() && narrationAuth.narration.expires > Date.now() / 1000 + 300) return;
+  lastNarrationCheck = Date.now();
+  try {
+    const renewed = await serverAuth(new URL("session", authEndpoint).href, session);
+    rememberNarration(renewed);
+    if (renewed?.session) rememberDeviceSession(renewed.session, renewed.maxAge);
+  } catch (_) {
+    // The current Bible session can continue even if ticket renewal fails.
+  }
 }
 
 async function unlockLibrary(password, index) {
@@ -147,6 +181,16 @@ function startLibrary(index, key) {
   const cache = openVolumeCache();
   globalThis.selahLockedKeys = () => Object.keys(index.volumes);
   globalThis.selahReadLockedVolume = async (volume) => readVolume(index, key, volume, await cache);
+  globalThis.selahNarrationUrl = (book, chapter, verse) => {
+    if (!validNarration()) {
+      void refreshNarration();
+      return null;
+    }
+    const url = new URL(`sohee/${book}/${chapter}/${verse}`, authEndpoint);
+    url.searchParams.set("ticket", narrationAuth.narration.ticket);
+    return url.href;
+  };
+  window.addEventListener("focus", () => { void refreshNarration(); });
   window.addEventListener("flutter-first-frame", () => screen.remove(), {once: true});
   const bootstrap = document.createElement("script");
   bootstrap.src = "flutter_bootstrap.js";
@@ -191,6 +235,7 @@ form.addEventListener("submit", async (event) => {
 
     if (encodedKey) rememberTabKey(encodedKey);
     if (session) rememberDeviceSession(session, maxAge);
+    rememberNarration(unlockedKey);
     startLibrary(index, key);
     unlocked = true;
   } catch (_) {
@@ -206,6 +251,8 @@ async function resumeLibrary() {
   let session;
   try {
     encodedKey = sessionStorage.getItem(tabKeyName);
+    narrationAuth = JSON.parse(sessionStorage.getItem(narrationKey) || "null");
+    lastNarrationCheck = narrationAuth?.checkedAt ?? 0;
   } catch (_) {
     // Session storage can be unavailable even when cookies are enabled.
   }
@@ -229,9 +276,11 @@ async function resumeLibrary() {
         const key = await importLibraryKey(encodedKey);
         await verifyLibraryKey(index, key);
         startLibrary(index, key);
+        void refreshNarration(narrationAuth?.session ?? session);
         return;
       } catch (_) {
         rememberTabKey(null);
+        rememberNarration(null);
       }
     }
     if (session) {
@@ -240,6 +289,7 @@ async function resumeLibrary() {
         await verifyLibraryKey(index, renewed.key);
         rememberTabKey(renewed.encodedKey);
         rememberDeviceSession(renewed.session, renewed.maxAge);
+        rememberNarration(renewed);
         startLibrary(index, renewed.key);
         return;
       }
