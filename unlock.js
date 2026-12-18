@@ -174,6 +174,28 @@ async function openVolumeCache() {
   }
 }
 
+async function prepareLocalNarration(entry, key) {
+  if (!entry || !/^sohee-[0-9a-f]{20}\.bin$/.test(entry.part)) return;
+  try {
+    const response = await fetch(`library/${entry.part}`);
+    if (!response.ok) return;
+    const data = await decrypt(key, `sohee/${entry.book}/${entry.chapter}`,
+      entry.nonce, await response.arrayBuffer());
+    const headerLength = new DataView(data).getUint32(0);
+    if (headerLength === 0 || headerLength + 4 >= data.byteLength) return;
+    const starts = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 4, headerLength)));
+    const audio = new Blob([data.slice(4 + headerLength)], {type: "audio/mp4"});
+    const url = URL.createObjectURL(audio);
+    globalThis.selahLocalNarration = (book, chapter, verse) => {
+      if (book !== entry.book || chapter !== entry.chapter) return null;
+      const start = starts[verse];
+      return Number.isFinite(start) && start >= 0 ? {url, start} : null;
+    };
+  } catch (_) {
+    // A missing or damaged preview should not prevent reading the Bible.
+  }
+}
+
 function startLibrary(index, key) {
   input.value = "";
   controls.hidden = true;
@@ -181,6 +203,7 @@ function startLibrary(index, key) {
   const cache = openVolumeCache();
   globalThis.selahLockedKeys = () => Object.keys(index.volumes);
   globalThis.selahReadLockedVolume = async (volume) => readVolume(index, key, volume, await cache);
+  void prepareLocalNarration(index.sohee, key);
   globalThis.selahNarrationUrl = (book, chapter, verse) => {
     if (!validNarration()) {
       void refreshNarration();
